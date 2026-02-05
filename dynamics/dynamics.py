@@ -128,7 +128,82 @@ class Dynamics(ABC):
     @abstractmethod
     def plot_config(self):
         raise NotImplementedError
+    
+class Pendulum(Dynamics):
+    def __init__(self):
+        self.gravity = 9.81
+        self.mass = 0.5
+        self.length = 0.3
+        self.q_min = torch.pi - torch.pi / 4
+        self.q_max = torch.pi + torch.pi / 4
+        self.v_max = 10.
+        self.u_max = 3.
+        super().__init__(
+            loss_type='brt_hjivi', set_mode='reach',
+            state_dim=3, input_dim=4, control_dim=1, disturbance_dim=0,
+            state_mean=[0, 0, 0], 
+            state_var=[self.q_max, self.v_max, 1],    
+            value_mean=0.25,
+            value_var=0.5,
+            value_normto=0.02,
+            deepreach_model="exact",
+        )
 
+    def state_test_range(self):
+        return [
+            [self.q_min, self.q_max],                        
+            [-self.v_max, self.v_max],        
+            [-1, 1]            
+        ]
+    
+    def equivalent_wrapped_state(self, state):
+        wrapped_state = torch.clone(state)
+        return wrapped_state
+    
+    # Pendulum dynamics
+    # \dot q = v
+    # \dot v = g / l * sin(q) + tau / m l**2
+    # and a fictitous one = 0
+    def dsdt(self, state, control, disturbance):
+        dsdt = torch.zeros_like(state)
+        dsdt[..., 0] = state[..., 1]
+        dsdt[..., 1] = self.gravity / self.length * torch.sin(state[...,0]) + control / (self.mass * self.length**2)
+        return dsdt
+    
+    def sample_target_state(self, num_samples):
+        raise NotImplementedError
+    
+    def boundary_fn(self, state):
+        dist_b1 = state[..., 0] - self.q_min
+        dist_b2 = self.q_max - state[..., 0]
+        return torch.maximum(dist_b1, dist_b2)
+        # return torch.abs(state[..., 1])
+        # return dist_b2
+    
+    def cost_fn(self, state_traj):
+        raise NotImplementedError
+    
+    def hamiltonian(self, state, dvds):
+        ham = dvds[..., 0] * state[..., 1] 
+        ham += dvds[..., 1] * self.gravity / self.length * torch.sin(state[..., 0])
+        ham -= torch.abs(dvds[..., 1]) * self.u_max / (self.mass * self.length**2)
+        return ham
+
+    def optimal_control(self, state, dvds):
+        raise NotImplementedError
+
+    def optimal_disturbance(self, state, dvds):
+        raise NotImplementedError
+    
+    def plot_config(self):
+        return {
+            'state_slices': [0, 0, 0],
+            'state_labels': ['q', 'v', 'z'],
+            'x_axis_idx': 0,
+            'y_axis_idx': 1,
+            'z_axis_idx': 2,
+        }
+        
 class ParameterizedVertDrone2D(Dynamics):
     def __init__(self, gravity:float, input_multiplier_max:float, input_magnitude_max:float):
         self.gravity = gravity                             # g
